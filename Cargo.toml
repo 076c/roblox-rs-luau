@@ -6,3 +6,4 @@ edition = "2024"
 [dependencies]
 
 tokenizer = { path = "crates/tokenizer" }
+parser = { path = "crates/parser" }

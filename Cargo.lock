@@ -6,12 +6,20 @@ version = 4
 name = "_roblox-rs"
 version = "0.1.0"
 dependencies = [
+ "parser",
  "tokenizer",
 ]
 
 [[package]]
 name = "parse_err"
 version = "0.1.0"
+
+[[package]]
+name = "parser"
+version = "0.1.0"
+dependencies = [
+ "tokenizer",
+]
 
 [[package]]
 name = "tokenizer"

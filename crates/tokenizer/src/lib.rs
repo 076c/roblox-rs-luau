@@ -82,7 +82,7 @@ impl<'a> Tokenizer<'a> {
     /// Takes a `String` and tokenizes it into tokens
     /// and returns a `TokenizerResult`
     /// ```rs
-    /// let res = Tokenizer::tokenize_source("println!(\"Hello world!\");".into());
+    /// let res = Tokenizer::tokenize_source(&"println!(\"Hello world!\");".into());
     ///
     /// Some(res)
     /// ```
@@ -102,11 +102,18 @@ impl<'a> Tokenizer<'a> {
             if let Some(token) = parsed {
                 tokens.push(token);
             } else {
-                // All tokens parsed
+                // all tokens parsed
                 // can break now
                 break;
             }
         }
+
+        // add EOF
+        tokens.push(Token::new(
+            tokenizer.cursor,
+            tokenizer.cursor,
+            TokenKind::EOF,
+        ));
 
         Ok(TokenizerResult {
             output_tokens: tokens,
