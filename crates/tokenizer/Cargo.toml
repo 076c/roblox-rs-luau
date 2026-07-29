@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 
 parse_err = { path = "../parse_err" }
+span = { path = "../span" }
 
 [lib]
 path = "src/lib.rs"

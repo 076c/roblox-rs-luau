@@ -13,17 +13,27 @@ dependencies = [
 [[package]]
 name = "parse_err"
 version = "0.1.0"
+dependencies = [
+ "span",
+]
 
 [[package]]
 name = "parser"
 version = "0.1.0"
 dependencies = [
+ "parse_err",
+ "span",
  "tokenizer",
 ]
+
+[[package]]
+name = "span"
+version = "0.1.0"
 
 [[package]]
 name = "tokenizer"
 version = "0.1.0"
 dependencies = [
  "parse_err",
+ "span",
 ]

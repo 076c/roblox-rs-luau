@@ -1,4 +1,5 @@
-use parse_err::ParseErr;
+use parse_err::{Error, ParseErr};
+use span::Span;
 
 /// The token enum
 /// NOTE: We allocate a `String` for operators aswell because of floor division (//)
@@ -35,14 +36,26 @@ pub enum TokenKind {
     Unknown,
 }
 
+impl TokenKind {
+    pub fn display(&self) -> String {
+        match self {
+            TokenKind::Identifier(i) => format!("'{}'", i),
+            TokenKind::EOF => "end of file".into(),
+            TokenKind::Eq => "equals sign".into(),
+            TokenKind::Number(n) => format!("'{}'", n),
+            TokenKind::String(s) => format!("\"{}\"", s.escape_default()),
+            TokenKind::Unknown => "unknown".into(),
+            TokenKind::Delim(delim) => format!("'{}'", delim),
+            TokenKind::Op(op) => format!("'{}'", op),
+        }
+    }
+}
+
 /// The token struct
 #[derive(Debug, Clone, PartialEq)]
 pub struct Token {
-    /// The starting column
-    pub starting_column: usize,
-
-    /// The ending column
-    pub ending_column: usize,
+    /// The span
+    pub span: Span,
 
     /// The token kind
     pub token_kind: TokenKind,
@@ -51,15 +64,14 @@ pub struct Token {
 impl Token {
     /// Create a token with location
     /// ```rs
-    /// let str = Token::new(0, 10, TokenKind::String("Hello worl"));
+    /// let str = Token::new(0, 10, TokenKind::String("Hello world"));
     ///
     /// Ok(str)
     /// ```
     pub fn new(starting_column: usize, ending_column: usize, token_kind: TokenKind) -> Self {
         Self {
-            starting_column,
-            ending_column,
             token_kind,
+            span: Span::new(starting_column, ending_column),
         }
     }
 }
@@ -86,7 +98,7 @@ impl<'a> Tokenizer<'a> {
     ///
     /// Some(res)
     /// ```
-    pub fn tokenize_source(input: &String) -> Result<TokenizerResult, ParseErr> {
+    pub fn tokenize_source(input: &String) -> Result<TokenizerResult, ParseErr<TokenKind>> {
         let mut tokens = Vec::new();
 
         let chars = input.chars().collect::<Vec<char>>();
@@ -177,7 +189,7 @@ impl<'a> Tokenizer<'a> {
 
     /// Reads a string until the closing quote is found
     /// We don't have to shift the cursor back for this
-    fn read_string(&mut self, closing_quote: char) -> Result<String, ParseErr> {
+    fn read_string(&mut self, closing_quote: char) -> Result<String, ParseErr<TokenKind>> {
         let starting_pos = self.cursor;
         let mut str = String::new();
 
@@ -189,13 +201,13 @@ impl<'a> Tokenizer<'a> {
                 return Err(ParseErr::new(
                     starting_pos,
                     self.cursor,
-                    "expected closing quote".into(),
+                    Error::TokenizerExpectedCharacter(closing_quote),
                 ));
             } else if *self.char().unwrap() == '\n' {
                 return Err(ParseErr::new(
                     starting_pos,
                     self.cursor,
-                    "found newline while parsing string".into(),
+                    Error::TokenizerUnexpectedCharacter('\n'),
                 ));
             }
         }
@@ -207,7 +219,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     /// Parses a token and returns a `Token`
-    fn parse_token(&mut self) -> Result<Option<Token>, ParseErr> {
+    fn parse_token(&mut self) -> Result<Option<Token>, ParseErr<TokenKind>> {
         if self.char().is_none() {
             return Ok(None);
         }

@@ -6,3 +6,5 @@ edition = "2024"
 [dependencies]
 
 tokenizer = { path = "../tokenizer" }
+parse_err = { path = "../parse_err" }
+span = { path = "../span" }
