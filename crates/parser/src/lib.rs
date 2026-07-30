@@ -3,43 +3,31 @@ use span::Span;
 use tokenizer::{Token, TokenKind};
 
 use crate::{
-    array::Array,
-    block::Block,
-    bool::Bool,
-    closure::Closure,
-    expression::{Expression, ExpressionType},
-    field::Field,
-    function_call::FunctionCall,
-    global_access::GlobalAccess,
-    r#let::Let,
-    method_call::MethodCall,
-    number::Number,
-    path::Path,
-    statement::{Statement, StatementType},
-    string::StringLiteral,
-    tuple::Tuple,
-    unary::{UnOp, Unary},
-    unit::Unit,
+    expression::{
+        Expression, ExpressionType,
+        array::Array,
+        block::Block,
+        bool::Bool,
+        closure::Closure,
+        field::Field,
+        function_call::FunctionCall,
+        global_access::GlobalAccess,
+        method_call::MethodCall,
+        number::Number,
+        path::Path,
+        string::StringLiteral,
+        tuple::Tuple,
+        unary::{UnOp, Unary},
+        unit::Unit,
+    },
+    statement::{
+        Statement, StatementType, expression_statement::ExpressionStatement, r#let::Let,
+        r#return::Return,
+    },
 };
 
-mod array;
-mod block;
-mod bool;
-mod closure;
 mod expression;
-mod field;
-mod function_call;
-mod global_access;
-mod r#let;
-mod method_call;
-mod number;
-mod path;
 mod statement;
-mod string;
-mod tuple;
-mod unary;
-mod unit;
-mod unknown;
 
 /// The token parser
 /// Parses tokens into nodes
@@ -709,6 +697,47 @@ impl Parser {
         }
     }
 
+    /// Parses a trailing return
+    /// A trailing return (or an implicit return) is any return
+    /// that trails a body and exits the function
+    /// Has a change the return `ExpressionStatement` if the expression
+    /// ends with a trailing `;`
+    /// ```
+    /// // trailing return
+    /// [1, 2, 3].iter().map(|e| e + 2).collect()
+    /// ```
+    /// ```
+    /// // expression statement
+    /// [1, 2, 3].iter().map(|e| e + 2).collect();
+    /// ```
+    pub fn parse_implicit_return(&mut self) -> Result<Statement, ParseErr<TokenKind>> {
+        let start_pos = self.current_span().start_pos;
+        let expr = self.parse_expression(false)?;
+
+        let trailing_semi = if let Ok(t) = self.current()
+            && t.token_kind == TokenKind::Op(";".into())
+        {
+            true
+        } else {
+            false
+        };
+
+        if trailing_semi {
+            return Ok(Statement::new(
+                StatementType::ExpressionStatement(ExpressionStatement { expr: expr }),
+                Span::new(start_pos, self.previous_span().end_pos),
+            ));
+        }
+
+        Ok(Statement::new(
+            StatementType::Return(Return {
+                expr: expr,
+                implicit: true,
+            }),
+            Span::new(start_pos, self.previous_span().end_pos),
+        ))
+    }
+
     /// Parses a `let` assignment
     /// ```
     /// // Tuple destructuring
@@ -746,8 +775,8 @@ impl Parser {
             .is_ok_and(|t| t.token_kind == TokenKind::Keyword("let".into()))
         {
             return self.parse_let_assignment().map(|s| Some(s));
+        } else {
+            return self.parse_implicit_return().map(|s| Some(s));
         }
-
-        Ok(None)
     }
 }

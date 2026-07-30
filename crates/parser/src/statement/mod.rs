@@ -1,10 +1,16 @@
 use span::Span;
 
-use crate::r#let::Let;
+use crate::statement::{expression_statement::ExpressionStatement, r#let::Let, r#return::Return};
+
+pub mod expression_statement;
+pub mod r#let;
+pub mod r#return;
 
 #[derive(Debug, PartialEq, Clone)]
 pub enum StatementType {
     Let(Let),
+    Return(Return),
+    ExpressionStatement(ExpressionStatement),
 }
 
 #[derive(Debug, PartialEq, Clone)]
