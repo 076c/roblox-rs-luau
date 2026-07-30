@@ -8,6 +8,8 @@ pub enum TokenKind {
     // Identifier: Any named keyword (which is alphanumeric with the inclusion of underscores)
     Identifier(String),
 
+    Keyword(String),
+
     // String: A list of tokens compressed starting from the opening quote and ending at the ending quote
     String(String),
 
@@ -36,17 +38,22 @@ pub enum TokenKind {
     Unknown,
 }
 
-impl TokenKind {
-    pub fn display(&self) -> String {
+const KEYWORDS: &[&str] = &["true", "false", "let", "mut"];
+
+use std::fmt;
+
+impl fmt::Display for TokenKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            TokenKind::Identifier(i) => format!("'{}'", i),
-            TokenKind::EOF => "end of file".into(),
-            TokenKind::Eq => "equals sign".into(),
-            TokenKind::Number(n) => format!("'{}'", n),
-            TokenKind::String(s) => format!("\"{}\"", s.escape_default()),
-            TokenKind::Unknown => "unknown".into(),
-            TokenKind::Delim(delim) => format!("'{}'", delim),
-            TokenKind::Op(op) => format!("'{}'", op),
+            TokenKind::Identifier(i) => write!(f, "'{}'", i),
+            TokenKind::Keyword(kword) => write!(f, "'{}'", kword),
+            TokenKind::EOF => write!(f, "end of file"),
+            TokenKind::Eq => write!(f, "equals sign"),
+            TokenKind::Number(n) => write!(f, "'{}'", n),
+            TokenKind::String(s) => write!(f, "\"{}\"", s.escape_default()),
+            TokenKind::Unknown => write!(f, "unknown"),
+            TokenKind::Delim(delim) => write!(f, "'{}'", delim),
+            TokenKind::Op(op) => write!(f, "'{}'", op),
         }
     }
 }
@@ -233,7 +240,11 @@ impl<'a> Tokenizer<'a> {
             self.displace_cursor(1);
 
             let starting_pos = self.cursor;
-            let kind = TokenKind::Identifier(self.read_word());
+            let word = self.read_word();
+            let kind = match KEYWORDS.iter().any(|k| *k == word) {
+                true => TokenKind::Keyword(word),
+                false => TokenKind::Identifier(word),
+            };
 
             return Ok(Some(Token::new(starting_pos, self.cursor, kind)));
         } else if char.is_ascii_digit() {

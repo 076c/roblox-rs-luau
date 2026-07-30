@@ -9,7 +9,7 @@ fn main() -> Result<(), String> {
 
     let mut parser = parser::Parser::new(tokens.output_tokens, 0);
 
-    match parser.parse_expression() {
+    match parser.parse_let_assignment() {
         Ok(expr) => {
             println!("{:#?}", expr);
         }

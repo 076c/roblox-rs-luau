@@ -7,6 +7,7 @@ pub enum Error<T> {
     },
 
     NumberNotParseable,
+    CannotMutate,
 
     TokenizerExpectedCharacter(char),
     TokenizerUnexpectedCharacter(char),
@@ -20,6 +21,7 @@ pub enum Error<T> {
 pub enum Expected<T> {
     Identifier,
     Expression,
+    UnOp,
     Token(T),
 }
 
@@ -77,26 +79,27 @@ impl<T> ParseErr<T> {
     }
 }
 
-fn format_expected<T: std::fmt::Debug>(expected: &[Expected<T>]) -> String {
+fn format_expected<T: std::fmt::Display>(expected: &[Expected<T>]) -> String {
     expected
         .iter()
         .map(|e| match e {
             Expected::Identifier => "identifier".to_string(),
-            Expected::Token(t) => format!("{:?}", t),
+            Expected::Token(t) => format!("{}", t),
             Expected::Expression => "expression".into(),
+            Expected::UnOp => "unary operator".into(),
         })
         .collect::<Vec<_>>()
         .join(" or ")
 }
 
-fn format_found<T: std::fmt::Debug>(found: &Found<T>) -> String {
+fn format_found<T: std::fmt::Display>(found: &Found<T>) -> String {
     match found {
-        Found::Token(t) => format!("{:?}", t),
+        Found::Token(t) => format!("{}", t),
         Found::Eof => "end of file".into(),
     }
 }
 
-impl<T: std::fmt::Debug> ParseErr<T> {
+impl<T: std::fmt::Display> ParseErr<T> {
     pub fn display(&self, source: &str) -> String {
         let mut output = String::new();
 
@@ -146,7 +149,11 @@ impl<T: std::fmt::Debug> ParseErr<T> {
                 output.push_str(&format!("invalid token index {}", i));
             }
 
-            Error::NumberNotParseable => output.push_str(&format!("number not parseable")),
+            Error::CannotMutate => {
+                output.push_str("cannot mutate expression");
+            }
+
+            Error::NumberNotParseable => output.push_str("number not parseable"),
         }
 
         output.push_str("\n\n");

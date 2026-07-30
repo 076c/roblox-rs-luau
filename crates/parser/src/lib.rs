@@ -3,21 +3,41 @@ use span::Span;
 use tokenizer::{Token, TokenKind};
 
 use crate::{
+    array::Array,
+    block::Block,
+    bool::Bool,
+    closure::Closure,
     expression::{Expression, ExpressionType},
+    field::Field,
     function_call::FunctionCall,
     global_access::GlobalAccess,
+    r#let::Let,
+    method_call::MethodCall,
     number::Number,
     path::Path,
+    statement::{Statement, StatementType},
+    string::StringLiteral,
     tuple::Tuple,
+    unary::{UnOp, Unary},
     unit::Unit,
 };
 
+mod array;
+mod block;
+mod bool;
+mod closure;
 mod expression;
+mod field;
 mod function_call;
 mod global_access;
+mod r#let;
+mod method_call;
 mod number;
 mod path;
+mod statement;
+mod string;
 mod tuple;
+mod unary;
 mod unit;
 mod unknown;
 
@@ -170,14 +190,17 @@ impl Parser {
     }
 
     /// Attempts to consume a token and converts into the `Result` type
-    pub fn try_consume(&mut self) -> Result<&Token, ParseErr<TokenKind>> {
+    pub fn try_consume(
+        &mut self,
+        expected: Expected<TokenKind>,
+    ) -> Result<&Token, ParseErr<TokenKind>> {
         let pos = self.tokens.last().map(|t| t.span.end_pos).unwrap_or(0);
 
         self.consume().ok_or(ParseErr::new(
             pos,
             pos,
             Error::UnexpectedToken {
-                expected: vec![Expected::Token(TokenKind::Delim(")".into()))],
+                expected: vec![expected],
                 found: Found::Eof,
             },
         ))
@@ -247,59 +270,138 @@ impl Parser {
         Ok(())
     }
 
+    /// Parses a `{}` body with statements
+    /// ```
+    /// let process_instance = |a| {
+    ///     println(a);
+    /// };
+    /// ```
+    ///
+    /// ```
+    /// while true {
+    ///     println("running once");
+    ///     break;
+    /// }
+    /// ```
+    pub fn parse_statement_body(&mut self) -> Result<Block, ParseErr<TokenKind>> {
+        let _ = self.expect(TokenKind::Delim("{".into()))?;
+        let mut statements = Vec::new();
+
+        while self.current()?.token_kind != TokenKind::Delim("}".into()) {
+            self.parse_statement()?
+                .and_then(|stmt| Some(statements.push(stmt)));
+        }
+
+        let _ = self.expect(TokenKind::Delim("}".into()))?;
+
+        Ok(Block {
+            statements: statements,
+        })
+    }
+
     /// Parses an expression list stopping at a given delimiter
     /// `delim`: The delimiter to stop at
     pub fn parse_list_with_delim(
         &mut self,
-        delim: String,
+        delim: TokenKind,
+        allow_ident_tag_parsing: bool,
     ) -> Result<Vec<Expression>, ParseErr<TokenKind>> {
         let mut list = Vec::new();
 
         while !matches!(
             self.current().map(|t| &t.token_kind),
-            Ok(TokenKind::Delim(d)) if d == &delim
+            Ok(t) if t == &delim
         ) {
-            list.push(self.parse_expression()?);
+            list.push(self.parse_expression(allow_ident_tag_parsing)?);
 
             if self.current()?.token_kind != TokenKind::Op(",".into()) {
                 break;
             } else {
-                self.try_consume()?;
+                self.try_consume(Expected::Token(TokenKind::Op(",".into())))?;
             }
         }
 
-        let _ = self.expect(TokenKind::Delim(delim))?;
+        let _ = self.expect(delim)?;
 
         Ok(list)
     }
 
+    /// Converts a `Token` into a unary operator
+    /// returns `Option<UnOp>`
+    pub fn token_to_unop(token_kind: &TokenKind) -> Option<UnOp> {
+        match token_kind {
+            TokenKind::Op(op) => match op.as_str() {
+                "-" => Some(UnOp::Neg),
+                _ => None,
+            },
+
+            _ => None,
+        }
+    }
+
+    /// Parses a unary expression without any unary precedence
+    /// ```
+    /// // Negated value
+    /// let negated = -10;
+    ///
+    /// let borrow = &foo;
+    /// ```
+    pub fn parse_unary_expression(
+        &mut self,
+        allow_ident_tag_parsing: bool,
+    ) -> Result<Expression, ParseErr<TokenKind>> {
+        if self
+            .current()
+            .is_ok_and(|tok| Self::token_to_unop(&tok.token_kind).is_some())
+        {
+            let op = self.try_consume(Expected::UnOp)?.clone();
+            let expr = self.parse_field_access_dot(allow_ident_tag_parsing)?;
+
+            let end_pos = expr.span.end_pos;
+
+            return Ok(Expression::new(
+                ExpressionType::Unary(Unary {
+                    expr: Box::new(expr),
+                    op: Self::token_to_unop(&op.token_kind).unwrap(),
+                }),
+                Span::new(op.span.start_pos, end_pos),
+            ));
+        }
+
+        Ok(self.parse_field_access_dot(allow_ident_tag_parsing)?)
+    }
+
     /// Syntactically parses a function call of any kind
     /// We parse the callee and then recursively parse the argument list until the next token is not `(`
-    /// ```rs
+    /// ```
     /// let res = foo(bar);
     /// ```
     ///
     /// or
     ///
-    /// ```rs
+    /// ```
     /// let (foo, bar) = std::foo::bar(Vec::new());
     /// ```
-    pub fn parse_function_call(&mut self) -> Result<Expression, ParseErr<TokenKind>> {
-        let mut callee = self.parse_primary_expression()?;
+    pub fn parse_function_call(
+        &mut self,
+        allow_ident_tag_parsing: bool,
+    ) -> Result<Expression, ParseErr<TokenKind>> {
+        let mut callee = self.parse_primary_expression(allow_ident_tag_parsing, false)?;
         let mut last_pos = callee.span.start_pos;
 
         while self
             .current()
             .is_ok_and(|t| t.token_kind == TokenKind::Delim("(".into()))
         {
-            let _ = self.try_consume()?;
+            let _ = self.try_consume(Expected::Token(TokenKind::Delim("(".into())))?;
 
-            let argument_list = self.parse_list_with_delim(")".into())?;
+            let argument_list =
+                self.parse_list_with_delim(TokenKind::Delim(")".into()), allow_ident_tag_parsing)?;
 
             callee = Expression::new(
                 ExpressionType::FunctionCall(FunctionCall {
                     callee: Box::new(callee),
-                    arguments: argument_list.into_iter().map(|t| Box::new(t)).collect(),
+                    arguments: argument_list,
                 }),
                 Span::new(last_pos, self.previous_span().end_pos),
             );
@@ -310,16 +412,102 @@ impl Parser {
         Ok(callee)
     }
 
+    /// Parses postfix expressions:
+    /// ```
+    /// Vec::new().iter();
+    /// player.health;
+    /// a.b.c();
+    /// ```
+    pub fn parse_field_access_dot(
+        &mut self,
+        allow_ident_tag_parsing: bool,
+    ) -> Result<Expression, ParseErr<TokenKind>> {
+        let mut base = self.parse_function_call(allow_ident_tag_parsing)?;
+
+        let mut last_pos = base.span.start_pos;
+
+        loop {
+            match self.current() {
+                Ok(t) if t.token_kind == TokenKind::Op(".".into()) => {
+                    self.try_consume(Expected::Token(TokenKind::Op(".".into())))?;
+
+                    let field = self.parse_primary_expression(allow_ident_tag_parsing, false)?;
+
+                    if self
+                        .current()
+                        .is_ok_and(|t| t.token_kind == TokenKind::Delim("(".into()))
+                    {
+                        self.try_consume(Expected::Token(TokenKind::Delim("(".into())))?;
+
+                        let argument_list = self.parse_list_with_delim(
+                            TokenKind::Delim(")".into()),
+                            allow_ident_tag_parsing,
+                        )?;
+
+                        base = Expression::new(
+                            ExpressionType::MethodCall(MethodCall {
+                                callee: Box::new(base),
+                                method: Box::new(field),
+                                arguments: argument_list,
+                            }),
+                            Span::new(last_pos, self.previous_span().end_pos),
+                        );
+                    } else {
+                        base = Expression::new(
+                            ExpressionType::Field(Field {
+                                base: Box::new(base),
+                                field: Box::new(field),
+                            }),
+                            Span::new(last_pos, self.previous_span().end_pos),
+                        );
+                    }
+
+                    last_pos = base.span.start_pos;
+                }
+
+                Ok(t) if t.token_kind == TokenKind::Delim("(".into()) => {
+                    self.try_consume(Expected::Token(TokenKind::Delim("(".into())))?;
+
+                    let argument_list = self.parse_list_with_delim(
+                        TokenKind::Delim(")".into()),
+                        allow_ident_tag_parsing,
+                    )?;
+
+                    base = Expression::new(
+                        ExpressionType::FunctionCall(FunctionCall {
+                            callee: Box::new(base),
+                            arguments: argument_list,
+                        }),
+                        Span::new(last_pos, self.previous_span().end_pos),
+                    );
+
+                    last_pos = base.span.start_pos;
+                }
+
+                _ => break,
+            }
+        }
+
+        Ok(base)
+    }
+
     /// Parses an expression of any type
-    pub fn parse_expression(&mut self) -> Result<Expression, ParseErr<TokenKind>> {
-        self.parse_function_call()
+    pub fn parse_expression(
+        &mut self,
+        allow_ident_tag_parsing: bool,
+    ) -> Result<Expression, ParseErr<TokenKind>> {
+        self.parse_unary_expression(allow_ident_tag_parsing)
     }
 
     /// Parses a primary expression
     /// Primary expressions are expressions which do not involve other
     /// expressions | aren't dependent on other expressions to function
-    pub fn parse_primary_expression(&mut self) -> Result<Expression, ParseErr<TokenKind>> {
-        let token = self.try_consume()?.clone();
+    pub fn parse_primary_expression(
+        &mut self,
+        allow_ident_tag_parsing: bool,
+        mutable: bool,
+    ) -> Result<Expression, ParseErr<TokenKind>> {
+        let token = self.try_consume(Expected::Expression)?.clone();
 
         match &token.token_kind.clone() {
             TokenKind::Delim(delim) => match delim.as_str() {
@@ -328,7 +516,7 @@ impl Parser {
                     if let TokenKind::Delim(d) = &self.current()?.token_kind
                         && d == ")"
                     {
-                        let _ = self.try_consume()?;
+                        let _ = self.try_consume(Expected::Token(TokenKind::Delim(")".into())))?;
 
                         return Ok(Expression::new(
                             ExpressionType::Unit(Unit { keyword: false }),
@@ -338,13 +526,35 @@ impl Parser {
 
                     let start = token.span.start_pos;
 
-                    let expressions = self.parse_list_with_delim(")".to_string())?;
+                    let expressions = self.parse_list_with_delim(
+                        TokenKind::Delim(")".to_string()),
+                        allow_ident_tag_parsing,
+                    )?;
 
                     Ok(Expression::new(
                         ExpressionType::Tuple(Tuple { expressions }),
                         Span::new(start, self.previous_span().end_pos),
                     ))
                 }
+
+                "{" => {
+                    self.cursor -= 1;
+
+                    Ok(Expression::new(
+                        ExpressionType::Block(self.parse_statement_body()?),
+                        Span::new(token.span.start_pos, self.previous_span().end_pos),
+                    ))
+                }
+
+                "[" => Ok(Expression::new(
+                    ExpressionType::Array(Array {
+                        elements: self.parse_list_with_delim(
+                            TokenKind::Delim("]".into()),
+                            allow_ident_tag_parsing,
+                        )?,
+                    }),
+                    Span::new(token.span.start_pos, self.previous_span().end_pos),
+                )),
 
                 _ => {
                     let pos = self.tokens.last().map(|t| t.span.end_pos).unwrap_or(0);
@@ -373,8 +583,8 @@ impl Parser {
                         .next()
                         .is_some_and(|t| t.token_kind == TokenKind::Op(":".into()))
                 {
-                    let _ = self.try_consume()?;
-                    let _ = self.try_consume()?;
+                    let _ = self.try_consume(Expected::Token(TokenKind::Op(":".into())))?;
+                    let _ = self.try_consume(Expected::Token(TokenKind::Op(":".into())))?;
 
                     path_indices.push(match &self.expect_identifier()?.token_kind {
                         TokenKind::Identifier(i) => i.to_owned(),
@@ -386,14 +596,50 @@ impl Parser {
                     return Ok(Expression::new(
                         ExpressionType::Path(Path {
                             path_indices: path_indices,
+                            mutable: mutable,
                         }),
                         Span::new(starting_pos, self.previous_span().end_pos),
                     ));
                 }
 
                 Ok(Expression::new(
-                    ExpressionType::GlobalAccess(GlobalAccess { global_name: name }),
+                    ExpressionType::GlobalAccess(GlobalAccess {
+                        global_name: name,
+                        mutable: mutable,
+                    }),
                     Span::new(starting_pos, token.span.end_pos),
+                ))
+            }
+
+            TokenKind::Keyword(k) => {
+                if *k == "true".to_string() || *k == "false".to_string() {
+                    return Ok(Expression::new(
+                        ExpressionType::Bool(Bool {
+                            bool: if *k == "true" { true } else { false },
+                        }),
+                        Span::new(token.span.start_pos, token.span.end_pos),
+                    ));
+                } else if *k == "mut".to_string() {
+                    if !allow_ident_tag_parsing {
+                        let start_span = self.previous_span();
+                        return Err(ParseErr::new(
+                            start_span.start_pos,
+                            self.current_span().end_pos,
+                            Error::CannotMutate,
+                        ));
+                    }
+
+                    return self.parse_primary_expression(allow_ident_tag_parsing, true);
+                }
+
+                let span = self.current_span();
+                Err(ParseErr::new(
+                    span.start_pos,
+                    span.end_pos,
+                    Error::UnexpectedToken {
+                        expected: vec![Expected::Expression],
+                        found: Found::Token(self.current()?.token_kind.clone()),
+                    },
                 ))
             }
 
@@ -412,6 +658,43 @@ impl Parser {
                 ))
             }
 
+            TokenKind::String(str) => Ok(Expression::new(
+                ExpressionType::StringLiteral(StringLiteral {
+                    string: str.to_string(),
+                }),
+                Span::new(token.span.start_pos, token.span.end_pos),
+            )),
+
+            TokenKind::Op(op) => match op.as_str() {
+                "|" => {
+                    let start_pos = self.previous_span().start_pos;
+
+                    let params =
+                        self.parse_list_with_delim(TokenKind::Op("|".to_string()), true)?;
+                    let body = self.parse_expression(false)?;
+
+                    Ok(Expression::new(
+                        ExpressionType::Closure(Closure {
+                            params: params,
+                            body: Box::new(body),
+                        }),
+                        Span::new(start_pos, self.previous_span().end_pos),
+                    ))
+                }
+
+                _ => {
+                    let span = self.current_span();
+                    Err(ParseErr::new(
+                        span.start_pos,
+                        span.end_pos,
+                        Error::UnexpectedToken {
+                            expected: vec![Expected::Expression],
+                            found: Found::Token(self.current()?.token_kind.clone()),
+                        },
+                    ))
+                }
+            },
+
             _ => {
                 let span = self.current_span();
                 Err(ParseErr::new(
@@ -424,5 +707,47 @@ impl Parser {
                 ))
             }
         }
+    }
+
+    /// Parses a `let` assignment
+    /// ```
+    /// // Tuple destructuring
+    /// let (foo, bar) = (1, 2);
+    ///
+    /// // Single-hand assignment
+    /// let foo = bar;
+    /// ```
+    pub fn parse_let_assignment(&mut self) -> Result<Statement, ParseErr<TokenKind>> {
+        let _ = self.expect(TokenKind::Keyword("let".into()))?;
+
+        let var = self.parse_expression(true)?;
+
+        let _ = self.expect(TokenKind::Eq)?;
+
+        let expr = self.parse_expression(false)?;
+
+        let (start_pos, end_pos) = (var.span.start_pos, expr.span.end_pos);
+
+        let _ = self.expect(TokenKind::Op(";".into()))?;
+
+        Ok(Statement::new(
+            StatementType::Let(Let {
+                left: var,
+                right: expr,
+            }),
+            Span::new(start_pos, end_pos),
+        ))
+    }
+
+    /// Parses a statement any given type
+    pub fn parse_statement(&mut self) -> Result<Option<Statement>, ParseErr<TokenKind>> {
+        if self
+            .current()
+            .is_ok_and(|t| t.token_kind == TokenKind::Keyword("let".into()))
+        {
+            return self.parse_let_assignment().map(|s| Some(s));
+        }
+
+        Ok(None)
     }
 }
